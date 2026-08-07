@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>SnapLink – Controller Camera</title>
+  <meta name="description" content="Take photos with your Xbox controller and instantly share them to another device.">
+  <meta name="theme-color" content="#080810">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after {
+      margin: 0; padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    :root {
+      --bg: #080810;
+      --surface: rgba(255,255,255,0.05);
+      --border: rgba(255,255,255,0.1);
+      --cam: #00d4ff;
+      --cam-dim: rgba(0,212,255,0.15);
+      --view: #00ff88;
+      --view-dim: rgba(0,255,136,0.15);
+      --text: #ffffff;
+      --muted: rgba(255,255,255,0.45);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bot: env(safe-area-inset-bottom, 0px);
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ─── SCREENS ─── */
+    .screen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease;
+      z-index: 1;
+    }
+    .screen.active { opacity: 1; pointer-events: all; }
+
+    /* ─── HOME ─── */
+    #home {
+      gap: 44px;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0,212,255,.18) 0%, transparent 70%),
+        radial-gradient(ellipse 80% 50% at 50% 110%, rgba(0,255,136,.12) 0%, transparent 70%),
+        var(--bg);
+    }
+
+    .logo { text-align: center; }
+    .logo-wordmark {
+      font-size: clamp(2.8rem, 9vw, 4.5rem);
+      font-weight: 900;
+      letter-spacing: -2.5px;
+      background: linear-gradient(135deg, #00d4ff 0%, #00ffaa 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      line-height: 1;
+    }
+    .logo-sub {
+      margin-top: 10px;
+      font-size: .9rem;
+      color: var(--muted);
+      font-weight: 400;
+      letter-spacing: .3px;
+    }
+
+    .cards { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 380px; }
+
+    .card {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 24px 26px;
+      border-radius: 22px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      cursor: pointer;
+      transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease, background .15s ease;
+      text-align: left;
+    }
+    .card:active { transform: scale(.97); }
+
+    .card.cam {
+      border-color: rgba(0,212,255,.25);
+      background: rgba(0,212,255,.06);
+    }
+    .card.cam:hover {
+      border-color: rgba(0,212,255,.55);
+      background: rgba(0,212,255,.11);
+      box-shadow: 0 0 48px rgba(0,212,255,.14);
+    }
+    .card.view {
+      border-color: rgba(0,255,136,.25);
+      background: rgba(0,255,136,.06);
+    }
+    .card.view:hover {
+      border-color: rgba(0,255,136,.55);
+      background: rgba(0,255,136,.11);
+      box-shadow: 0 0 48px rgba(0,255,136,.14);
+    }
+
+    .card-icon { font-size: 2.2rem; flex-shrink: 0; }
+    .card-title { font-size: 1.15rem; font-weight: 700; }
+    .card-desc { font-size: .82rem; color: var(--muted); margin-top: 3px; }
+
+    /* ─── CAMERA SCREEN ─── */
+    #cam-screen { padding: 0; justify-content: flex-start; }
+
+    #video {
+      position: absolute;
+      inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+
+    #canvas { display: none; }
+
+    .cam-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      pointer-events: none;
+    }
+
+    /* top bar */
+    .cam-top {
+      padding: calc(var(--safe-top) + 52px) 20px 24px;
+      background: linear-gradient(to bottom, rgba(0,0,0,.75) 0%, transparent 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .code-label {
+      font-size: .65rem;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: rgba(255,255,255,.55);
+      font-weight: 600;
+    }
+    .code-value {
+      font-size: 3rem;
+      font-weight: 900;
+      letter-spacing: 10px;
+      color: var(--cam);
+      text-shadow: 0 0 24px rgba(0,212,255,.6);
+      line-height: 1;
+    }
+
+    /* status chip */
+    .status-chip {
+      position: absolute;
+      top: calc(var(--safe-top) + 52px);
+      right: 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 30px;
+      background: rgba(0,0,0,.5);
+      border: 1px solid rgba(255,255,255,.1);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      pointer-events: none;
+    }
+    .dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: #555;
+      flex-shrink: 0;
+      transition: background .3s;
+    }
+    .dot.waiting  { background: #f90; animation: blink 1.2s ease-in-out infinite; }
+    .dot.live     { background: #0f8; animation: breathe 2.4s ease-in-out infinite; }
+    .dot.error    { background: #f44; }
+    .status-text  { font-size: .72rem; font-weight: 600; color: rgba(255,255,255,.8); }
+
+    @keyframes blink   { 0%,100%{opacity:1} 50%{opacity:.3} }
+    @keyframes breathe { 0%,100%{opacity:1} 50%{opacity:.45} }
+
+    /* bottom bar */
+    .cam-bottom {
+      margin-top: auto;
+      padding: 24px 20px calc(var(--safe-bot) + 36px);
+      background: linear-gradient(to top, rgba(0,0,0,.75) 0%, transparent 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btns-row { display: flex; gap: 10px; align-items: center; }
+    .btn-badge {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      border: 2px solid;
+      display: flex; align-items: center; justify-content: center;
+      font-size: .78rem; font-weight: 800;
+      transition: transform .08s, filter .08s, background .08s;
+    }
+    .btn-badge.A { color:#4fc; border-color:#4fc; background:rgba(68,255,204,.08); }
+    .btn-badge.B { color:#f74; border-color:#f74; background:rgba(255,119,68,.08); }
+    .btn-badge.X { color:#49f; border-color:#49f; background:rgba(68,153,255,.08); }
+    .btn-badge.Y { color:#fa0; border-color:#fa0; background:rgba(255,170,0,.08); }
+    .btn-badge.pressed { transform:scale(.82); filter:brightness(2.2); }
+    .btn-badge.A.pressed { background:rgba(68,255,204,.35); }
+    .btn-badge.B.pressed { background:rgba(255,119,68,.35); }
+    .btn-badge.X.pressed { background:rgba(68,153,255,.35); }
+    .btn-badge.Y.pressed { background:rgba(255,170,0,.35); }
+
+    .cam-hint { font-size: .78rem; color: rgba(255,255,255,.45); }
+
+    /* no controller warning */
+    .no-ctrl {
+      position: absolute;
+      bottom: calc(var(--safe-bot) + 104px);
+      left: 50%; transform: translateX(-50%);
+      white-space: nowrap;
+      font-size: .72rem; font-weight: 600;
+      color: rgba(255,200,60,.9);
+      background: rgba(255,200,60,.1);
+      border: 1px solid rgba(255,200,60,.35);
+      padding: 6px 14px; border-radius: 30px;
+      pointer-events: none;
+      opacity: 0; transition: opacity .3s;
+    }
+    .no-ctrl.show { opacity: 1; }
+
+    /* flash */
+    #flash {
+      position: absolute; inset: 0;
+      background: #fff;
+      opacity: 0; pointer-events: none; z-index: 20;
+    }
+    #flash.go { animation: doflash .28s ease-out forwards; }
+    @keyframes doflash { 0%{opacity:.92} 100%{opacity:0} }
+
+    /* sent toast */
+    #sent-toast {
+      position: absolute;
+      bottom: calc(var(--safe-bot) + 130px);
+      left: 50%; transform: translateX(-50%);
+      white-space: nowrap;
+      font-size: .82rem; font-weight: 700;
+      color: var(--cam);
+      background: rgba(0,212,255,.15);
+      border: 1px solid rgba(0,212,255,.4);
+      padding: 7px 18px; border-radius: 30px;
+      backdrop-filter: blur(10px);
+      opacity: 0; pointer-events: none;
+      transition: opacity .2s;
+    }
+    #sent-toast.show { opacity: 1; }
+
+    /* permission message */
+    #perm-msg {
+      position: absolute; inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: var(--bg);
+      text-align: center;
+      padding: 32px;
+      z-index: 30;
+    }
+    #perm-msg.show { display: flex; }
+    #perm-msg h2 { font-size: 1.4rem; }
+    #perm-msg p  { color: var(--muted); font-size: .88rem; line-height: 1.5; }
+
+    /* back button */
+    .back-btn {
+      position: absolute;
+      top: calc(var(--safe-top) + 14px);
+      left: 14px;
+      z-index: 40;
+      width: 40px; height: 40px;
+      border-radius: 50%;
+      background: rgba(0,0,0,.45);
+      border: 1px solid rgba(255,255,255,.12);
+      color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: transform .12s, background .12s;
+    }
+    .back-btn:active { transform: scale(.88); background: rgba(0,0,0,.7); }
+
+    /* ─── VIEWER SCREEN ─── */
+    #view-screen {
+      gap: 36px;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(0,255,136,.14) 0%, transparent 70%),
+        var(--bg);
+    }
+
+    .view-header { text-align: center; }
+    .view-title {
+      font-size: 1.9rem; font-weight: 900;
+      background: linear-gradient(135deg, #00ff88, #00cfff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: -1px;
+    }
+    .view-sub { font-size: .88rem; color: var(--muted); margin-top: 8px; }
+
+    .view-form {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      width: 100%; max-width: 320px;
+    }
+
+    .form-label {
+      font-size: .7rem; letter-spacing: 2.5px;
+      text-transform: uppercase; color: var(--muted); font-weight: 600;
+    }
+
+    .code-input-field {
+      width: 100%;
+      background: rgba(0,255,136,.06);
+      border: 2px solid rgba(0,255,136,.3);
+      border-radius: 18px;
+      padding: 18px 20px;
+      font-size: 2.2rem; font-weight: 900;
+      color: var(--view);
+      text-align: center;
+      letter-spacing: 10px;
+      font-family: 'Inter', sans-serif;
+      outline: none;
+      transition: border-color .2s, box-shadow .2s, background .2s;
+      caret-color: var(--view);
+    }
+    .code-input-field::placeholder { color: rgba(0,255,136,.25); letter-spacing: 10px; }
+    .code-input-field:focus {
+      border-color: rgba(0,255,136,.7);
+      background: rgba(0,255,136,.09);
+      box-shadow: 0 0 36px rgba(0,255,136,.18);
+    }
+
+    .connect-btn {
+      width: 100%;
+      padding: 18px;
+      background: linear-gradient(135deg, #00ff88, #00d8a0);
+      border: none; border-radius: 16px;
+      font-size: 1rem; font-weight: 800;
+      color: #000;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      letter-spacing: .3px;
+      transition: transform .15s, box-shadow .15s;
+      box-shadow: 0 6px 28px rgba(0,255,136,.3);
+    }
+    .connect-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 40px rgba(0,255,136,.45); }
+    .connect-btn:active { transform: scale(.97); }
+    .connect-btn:disabled { opacity: .5; cursor: default; transform: none; }
+
+    /* viewer waiting */
+    #view-waiting {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      text-align: center;
+    }
+    #view-waiting.show { display: flex; }
+
+    .spinner {
+      width: 56px; height: 56px;
+      border: 3px solid rgba(0,255,136,.15);
+      border-top-color: var(--view);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .wait-connected { font-size: 1rem; font-weight: 700; color: var(--view); }
+    .wait-sub { font-size: .83rem; color: var(--muted); margin-top: 4px; }
+
+    /* ─── PHOTO VIEWER ─── */
+    #photo-view {
+      position: fixed; inset: 0;
+      z-index: 100;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease;
+    }
+    #photo-view.show { opacity: 1; pointer-events: all; }
+
+    #recv-img {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
+    .photo-bottom {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      padding: 24px 20px calc(var(--safe-bot) + 32px);
+      background: linear-gradient(to top, rgba(0,0,0,.88) 0%, transparent 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .save-btn {
+      width: 100%;
+      padding: 22px 20px;
+      background: linear-gradient(135deg, #00ff88, #00e07a);
+      border: none; border-radius: 20px;
+      font-size: 1.25rem; font-weight: 800;
+      color: #000;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      display: flex; align-items: center; justify-content: center;
+      gap: 10px;
+      box-shadow: 0 10px 48px rgba(0,255,136,.45);
+      transition: transform .12s, box-shadow .12s;
+      letter-spacing: .2px;
+    }
+    .save-btn:active { transform: scale(.97); box-shadow: 0 4px 20px rgba(0,255,136,.3); }
+
+    .save-icon { width: 26px; height: 26px; flex-shrink: 0; }
+
+    .dismiss-btn {
+      width: 100%;
+      padding: 14px;
+      background: rgba(255,255,255,.08);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 14px;
+      font-size: .88rem; font-weight: 600;
+      color: rgba(255,255,255,.65);
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: background .15s;
+    }
+    .dismiss-btn:active { background: rgba(255,255,255,.14); }
+
+    /* saved confirmation overlay */
+    #saved-overlay {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,.55);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      opacity: 0; pointer-events: none;
+      transition: opacity .25s;
+    }
+    #saved-overlay.show { opacity: 1; }
+    .saved-box {
+      display: flex; flex-direction: column;
+      align-items: center; gap: 14px;
+      text-align: center;
+    }
+    .saved-circle {
+      width: 86px; height: 86px;
+      border-radius: 50%;
+      background: var(--view);
+      display: flex; align-items: center; justify-content: center;
+      animation: popIn .3s cubic-bezier(.34,1.56,.64,1);
+    }
+    @keyframes popIn { 0%{transform:scale(0)} 100%{transform:scale(1)} }
+    .saved-circle svg { width: 42px; height: 42px; }
+    .saved-label { font-size: 1.2rem; font-weight: 800; color: var(--view); }
+
+    /* photo arrive animation */
+    @keyframes slideUp {
+      0%  { opacity:0; transform:translateY(30px); }
+      100%{ opacity:1; transform:translateY(0); }
+    }
+    #photo-view.show #recv-img { animation: slideUp .25s ease-out; }
+
+    /* new photo badge */
+    #new-badge {
+      position: absolute;
+      top: calc(var(--safe-top) + 16px);
+      left: 50%; transform: translateX(-50%);
+      font-size: .75rem; font-weight: 700;
+      color: var(--view);
+      background: rgba(0,255,136,.18);
+      border: 1px solid rgba(0,255,136,.4);
+      padding: 5px 14px; border-radius: 30px;
+      opacity: 0; pointer-events: none;
+      transition: opacity .2s;
+      white-space: nowrap;
+    }
+    #new-badge.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+<!-- ═══════════════════ HOME ═══════════════════ -->
+<div id="home" class="screen active">
+  <div class="logo">
+    <div class="logo-wordmark">SnapLink</div>
+    <div class="logo-sub">Xbox controller instant photo sharing</div>
+  </div>
+  <div class="cards">
+    <div class="card cam" id="go-cam" role="button" tabindex="0" aria-label="Camera mode">
+      <div class="card-icon">📷</div>
+      <div>
+        <div class="card-title">Camera</div>
+        <div class="card-desc">Shoot with your Xbox controller</div>
+      </div>
+    </div>
+    <div class="card view" id="go-view" role="button" tabindex="0" aria-label="Viewer mode">
+      <div class="card-icon">📥</div>
+      <div>
+        <div class="card-title">Viewer</div>
+        <div class="card-desc">Receive &amp; save to your Camera Roll</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════ CAMERA SCREEN ═══════════════════ -->
+<div id="cam-screen" class="screen">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+
+  <div id="perm-msg">
+    <div style="font-size:3rem">📷</div>
+    <h2>Camera Access Needed</h2>
+    <p>Please allow camera access when prompted,<br>then reload the page.</p>
+  </div>
+
+  <div id="flash"></div>
+
+  <div class="cam-overlay">
+    <div class="cam-top">
+      <div class="code-label">Room Code</div>
+      <div class="code-value" id="cam-code">----</div>
+    </div>
+
+    <div class="status-chip">
+      <div class="dot waiting" id="cam-dot"></div>
+      <span class="status-text" id="cam-status-txt">Starting…</span>
+    </div>
+
+    <div class="cam-bottom">
+      <div class="btns-row">
+        <div class="btn-badge A" id="b-A">A</div>
+        <div class="btn-badge B" id="b-B">B</div>
+        <div class="btn-badge X" id="b-X">X</div>
+        <div class="btn-badge Y" id="b-Y">Y</div>
+      </div>
+      <div class="cam-hint">Press any face button to snap</div>
+    </div>
+  </div>
+
+  <div class="no-ctrl" id="no-ctrl">⚠ Connect Xbox controller via Bluetooth</div>
+  <div id="sent-toast">✓ Sent!</div>
+
+  <button class="back-btn" id="cam-back" aria-label="Back">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M19 12H5M5 12l7-7M5 12l7 7"/>
+    </svg>
+  </button>
+</div>
+
+<!-- ═══════════════════ VIEWER SCREEN ═══════════════════ -->
+<div id="view-screen" class="screen">
+  <button class="back-btn" id="view-back" aria-label="Back">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M19 12H5M5 12l7-7M5 12l7 7"/>
+    </svg>
+  </button>
+
+  <!-- connect form -->
+  <div id="view-form">
+    <div class="view-header">
+      <div class="view-title">Viewer</div>
+      <div class="view-sub">Enter the room code shown on the camera phone</div>
+    </div>
+    <div class="view-form" style="margin-top:28px">
+      <div class="form-label">Room Code</div>
+      <input
+        id="code-input"
+        class="code-input-field"
+        type="tel"
+        inputmode="numeric"
+        maxlength="4"
+        placeholder="----"
+        autocomplete="off"
+        aria-label="Room code"
+      >
+      <button class="connect-btn" id="connect-btn">Connect →</button>
+    </div>
+  </div>
+
+  <!-- waiting state -->
+  <div id="view-waiting">
+    <div class="spinner"></div>
+    <div>
+      <div class="wait-connected" id="wait-msg">Connected ✓</div>
+      <div class="wait-sub">Waiting for a photo…</div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════ PHOTO VIEW (fullscreen overlay) ═══════════════════ -->
+<div id="photo-view" role="dialog" aria-label="Received photo">
+  <img id="recv-img" alt="Photo from camera">
+
+  <div id="new-badge">✦ New photo</div>
+
+  <div class="photo-bottom">
+    <button class="save-btn" id="save-btn" aria-label="Save photo to Camera Roll">
+      <svg class="save-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
+      Save to Photos
+    </button>
+    <button class="dismiss-btn" id="dismiss-btn">Dismiss</button>
+  </div>
+
+  <div id="saved-overlay">
+    <div class="saved-box">
+      <div class="saved-circle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      </div>
+      <div class="saved-label">Saved!</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ──────────────────────────────────────────────
+   UTILITIES
+────────────────────────────────────────────── */
+const $ = id => document.getElementById(id);
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  $(id).classList.add('active');
+}
+
+function makeCode() {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+/* ──────────────────────────────────────────────
+   CAMERA STATE
+────────────────────────────────────────────── */
+let camPeer       = null;
+let camConn       = null;       // active connection to viewer
+let camStream     = null;
+let animFrameId   = null;
+let roomCode      = '';
+let prevBtns      = {};         // previous frame button states
+let shooting      = false;      // cooldown flag
+
+/* ──────────────────────────────────────────────
+   START CAMERA MODE
+────────────────────────────────────────────── */
+async function startCam() {
+  showScreen('cam-screen');
+  roomCode = makeCode();
+  $('cam-code').textContent = roomCode;
+  setCamStatus('waiting', 'Starting camera…');
+
+  // ── Camera stream ──
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    $('video').srcObject = camStream;
+    $('perm-msg').classList.remove('show');
+  } catch (err) {
+    console.error('Camera error:', err);
+    $('perm-msg').classList.add('show');
+  }
+
+  // ── PeerJS ──
+  setCamStatus('waiting', 'Connecting…');
+  camPeer = new Peer('snaplink-cam-' + roomCode, {
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+      ]
+    }
+  });
+
+  camPeer.on('open', () => {
+    setCamStatus('waiting', 'Waiting for viewer…');
+  });
+
+  camPeer.on('connection', conn => {
+    // Accept only one viewer at a time; drop old
+    if (camConn) { try { camConn.close(); } catch(e){} }
+    camConn = conn;
+    conn.on('open',  () => setCamStatus('live', 'Viewer connected'));
+    conn.on('close', () => {
+      if (camConn === conn) camConn = null;
+      setCamStatus('waiting', 'Viewer disconnected');
+    });
+    conn.on('error', err => console.error('cam conn err:', err));
+  });
+
+  camPeer.on('error', err => {
+    console.error('cam peer err:', err);
+    if (err.type === 'unavailable-id') {
+      // Code collision — regenerate
+      camPeer.destroy();
+      camPeer = null;
+      roomCode = makeCode();
+      $('cam-code').textContent = roomCode;
+      startCamPeer(); // retry with new code
+    } else {
+      setCamStatus('error', 'Connection error');
+    }
+  });
+
+  // ── Gamepad loop ──
+  startGamepadLoop();
+}
+
+function startCamPeer() {
+  // Called only on ID collision retry
+  setCamStatus('waiting', 'Connecting…');
+  camPeer = new Peer('snaplink-cam-' + roomCode, {
+    config: { iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+    ]}
+  });
+  camPeer.on('open',       () => setCamStatus('waiting', 'Waiting for viewer…'));
+  camPeer.on('connection', conn => {
+    if (camConn) try { camConn.close(); } catch(e){}
+    camConn = conn;
+    conn.on('open',  () => setCamStatus('live', 'Viewer connected'));
+    conn.on('close', () => { camConn = null; setCamStatus('waiting', 'Viewer disconnected'); });
+  });
+  camPeer.on('error', err => setCamStatus('error', 'Error: ' + err.type));
+}
+
+function setCamStatus(state, txt) {
+  const dot = $('cam-dot');
+  dot.className = 'dot';
+  if (state === 'waiting') dot.classList.add('waiting');
+  if (state === 'live')    dot.classList.add('live');
+  if (state === 'error')   dot.classList.add('error');
+  $('cam-status-txt').textContent = txt;
+}
+
+/* ──────────────────────────────────────────────
+   GAMEPAD LOOP
+────────────────────────────────────────────── */
+const FACE_BTNS = [
+  { idx: 0, label: 'A', el: 'b-A' },
+  { idx: 1, label: 'B', el: 'b-B' },
+  { idx: 2, label: 'X', el: 'b-X' },
+  { idx: 3, label: 'Y', el: 'b-Y' },
+];
+
+let hadGamepad = null; // null = unknown, true/false
+
+function startGamepadLoop() {
+  function poll() {
+    // Stop loop if we left camera screen
+    if (!$('cam-screen').classList.contains('active')) return;
+
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let anyPad = false;
+    let triggered = false;
+
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!gp) continue;
+      anyPad = true;
+
+      for (const { idx, el } of FACE_BTNS) {
+        const down = gp.buttons[idx]?.pressed ?? false;
+        const key  = `${i}_${idx}`;
+        const prev = prevBtns[key] ?? false;
+        const badge = $(el);
+
+        if (down) badge.classList.add('pressed');
+        else      badge.classList.remove('pressed');
+
+        // rising edge → shoot
+        if (down && !prev && !triggered) {
+          triggered = true;
+          snapPhoto();
+        }
+        prevBtns[key] = down;
+      }
+    }
+
+    // Controller presence indicator
+    if (anyPad !== hadGamepad) {
+      hadGamepad = anyPad;
+      $('no-ctrl').classList.toggle('show', !anyPad);
+    }
+
+    animFrameId = requestAnimationFrame(poll);
+  }
+
+  // Check initial state
+  const init = navigator.getGamepads ? navigator.getGamepads() : [];
+  hadGamepad = [...init].some(Boolean);
+  if (!hadGamepad) $('no-ctrl').classList.add('show');
+
+  animFrameId = requestAnimationFrame(poll);
+}
+
+/* ──────────────────────────────────────────────
+   CAPTURE PHOTO
+────────────────────────────────────────────── */
+function snapPhoto() {
+  if (shooting) return;
+  const video  = $('video');
+  const canvas = $('canvas');
+
+  if (!video.videoWidth) return; // stream not ready
+
+  shooting = true;
+
+  // Draw frame to canvas
+  canvas.width  = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+
+  // Flash
+  const flash = $('flash');
+  flash.classList.remove('go');
+  void flash.offsetWidth;
+  flash.classList.add('go');
+
+  // Encode and send
+  canvas.toBlob(blob => {
+    if (!blob) { shooting = false; return; }
+
+    const reader = new FileReader();
+    reader.onload = e => {
+      const dataUrl = e.target.result;
+
+      if (camConn) {
+        try {
+          camConn.send({ type: 'photo', data: dataUrl });
+          showToast();
+        } catch (err) {
+          console.error('Send error:', err);
+        }
+      }
+
+      // Reset cooldown after 600ms
+      setTimeout(() => { shooting = false; }, 600);
+    };
+    reader.readAsDataURL(blob);
+  }, 'image/jpeg', 0.85);
+}
+
+function showToast() {
+  const t = $('sent-toast');
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 1400);
+}
+
+/* ──────────────────────────────────────────────
+   STOP CAMERA MODE
+────────────────────────────────────────────── */
+function stopCam() {
+  if (animFrameId) { cancelAnimationFrame(animFrameId); animFrameId = null; }
+  if (camStream)   { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  if (camConn)     { try { camConn.close(); } catch(e){} camConn = null; }
+  if (camPeer)     { camPeer.destroy(); camPeer = null; }
+  prevBtns   = {};
+  shooting   = false;
+  hadGamepad = null;
+  $('no-ctrl').classList.remove('show');
+  $('sent-toast').classList.remove('show');
+  $('perm-msg').classList.remove('show');
+}
+
+/* ──────────────────────────────────────────────
+   VIEWER STATE
+────────────────────────────────────────────── */
+let viewPeer    = null;
+let viewConn    = null;
+let currentUrl  = null;
+let reconnTimer = null;
+
+function startViewer() {
+  showScreen('view-screen');
+  $('view-form').style.display   = '';
+  $('view-waiting').classList.remove('show');
+  $('photo-view').classList.remove('show');
+  $('code-input').value = '';
+  $('connect-btn').disabled = false;
+}
+
+function connectViewer() {
+  const code = $('code-input').value.trim();
+  if (code.length !== 4 || !/^\d{4}$/.test(code)) {
+    $('code-input').focus();
+    return;
+  }
+
+  $('connect-btn').disabled = true;
+  $('view-form').style.display = 'none';
+  $('wait-msg').textContent = 'Connecting…';
+  $('view-waiting').classList.add('show');
+
+  if (viewPeer) { try { viewPeer.destroy(); } catch(e){} viewPeer = null; }
+
+  viewPeer = new Peer({
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+      ]
+    }
+  });
+
+  viewPeer.on('open', () => {
+    doConnect(code);
+  });
+
+  viewPeer.on('error', err => {
+    console.error('viewer peer err:', err);
+    resetViewerForm('Could not reach server. Check your connection.');
+  });
+}
+
+function doConnect(code) {
+  if (viewConn) { try { viewConn.close(); } catch(e){} viewConn = null; }
+
+  const conn = viewPeer.connect('snaplink-cam-' + code, { reliable: true });
+  viewConn = conn;
+
+  let openTimer = setTimeout(() => {
+    // Connection timeout — camera not reachable
+    try { conn.close(); } catch(e){}
+    resetViewerForm('No camera found for code ' + code + '. Is it open?');
+  }, 12000);
+
+  conn.on('open', () => {
+    clearTimeout(openTimer);
+    $('wait-msg').textContent = 'Connected ✓';
+    if (!$('photo-view').classList.contains('show')) {
+      $('view-waiting').classList.add('show');
+    }
+  });
+
+  conn.on('data', msg => {
+    if (msg && msg.type === 'photo') {
+      receivePhoto(msg.data);
+    }
+  });
+
+  conn.on('close', () => {
+    viewConn = null;
+    // If photo is visible keep it; just update waiting state quietly
+    if (!$('photo-view').classList.contains('show')) {
+      $('wait-msg').textContent = 'Disconnected — reconnecting…';
+      // Auto-reconnect
+      reconnTimer = setTimeout(() => doConnect(code), 2500);
+    }
+  });
+
+  conn.on('error', err => {
+    console.error('viewer conn err:', err);
+    viewConn = null;
+    reconnTimer = setTimeout(() => doConnect(code), 3000);
+  });
+}
+
+function resetViewerForm(msg) {
+  $('view-waiting').classList.remove('show');
+  $('view-form').style.display = '';
+  $('connect-btn').disabled = false;
+  if (msg) alert(msg);
+}
+
+/* ──────────────────────────────────────────────
+   RECEIVE & DISPLAY PHOTO
+────────────────────────────────────────────── */
+function receivePhoto(dataUrl) {
+  currentUrl = dataUrl;
+
+  const img = $('recv-img');
+  img.src = dataUrl;
+
+  $('saved-overlay').classList.remove('show');
+
+  const pv = $('photo-view');
+
+  // If already showing, flash "new photo" badge
+  if (pv.classList.contains('show')) {
+    const badge = $('new-badge');
+    badge.classList.add('show');
+    setTimeout(() => badge.classList.remove('show'), 1600);
+  } else {
+    pv.classList.add('show');
+  }
+}
+
+/* ──────────────────────────────────────────────
+   SAVE TO PHOTOS
+────────────────────────────────────────────── */
+async function savePhoto() {
+  if (!currentUrl) return;
+
+  try {
+    const res  = await fetch(currentUrl);
+    const blob = await res.blob();
+    const file = new File([blob], `snaplink-${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'SnapLink Photo' });
+      triggerSaved();
+    } else {
+      // Fallback: force-download (desktop / non-iOS)
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement('a'), { href: url, download: `snaplink-${Date.now()}.jpg` }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      triggerSaved();
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') console.error('Save error:', err);
+    // AbortError = user cancelled share sheet — do nothing
+  }
+}
+
+function triggerSaved() {
+  $('saved-overlay').classList.add('show');
+  setTimeout(() => {
+    $('saved-overlay').classList.remove('show');
+    dismissPhoto();
+  }, 1400);
+}
+
+function dismissPhoto() {
+  $('photo-view').classList.remove('show');
+  // Go back to waiting state (ready for next photo)
+  $('view-waiting').classList.add('show');
+  $('wait-msg').textContent = 'Connected ✓';
+  currentUrl = null;
+}
+
+/* ──────────────────────────────────────────────
+   STOP VIEWER
+────────────────────────────────────────────── */
+function stopViewer() {
+  if (reconnTimer) { clearTimeout(reconnTimer); reconnTimer = null; }
+  if (viewConn) { try { viewConn.close(); } catch(e){} viewConn = null; }
+  if (viewPeer) { try { viewPeer.destroy(); } catch(e){} viewPeer = null; }
+  $('photo-view').classList.remove('show');
+  $('view-waiting').classList.remove('show');
+}
+
+/* ──────────────────────────────────────────────
+   EVENT WIRING
+────────────────────────────────────────────── */
+
+// Home
+$('go-cam').addEventListener('click',  startCam);
+$('go-view').addEventListener('click', startViewer);
+$('go-cam').addEventListener('keydown',  e => e.key === 'Enter' && startCam());
+$('go-view').addEventListener('keydown', e => e.key === 'Enter' && startViewer());
+
+// Camera back
+$('cam-back').addEventListener('click', () => {
+  stopCam();
+  showScreen('home');
+});
+
+// Viewer back
+$('view-back').addEventListener('click', () => {
+  stopViewer();
+  showScreen('home');
+});
+
+// Connect button & Enter key
+$('connect-btn').addEventListener('click', connectViewer);
+$('code-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') connectViewer();
+});
+// Only allow digits
+$('code-input').addEventListener('input', e => {
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+});
+
+// Photo actions
+$('save-btn').addEventListener('click',    savePhoto);
+$('dismiss-btn').addEventListener('click', dismissPhoto);
+</script>
+</body>
+</html>
